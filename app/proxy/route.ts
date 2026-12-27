@@ -6,6 +6,7 @@ import {
   checkRateLimit,
   errorResponse,
   fetchSafeExternal,
+  isAllowedProxyHost,
   sanitizeImageMimeType,
   validateResizeParams,
 } from '@/lib/security';
@@ -29,6 +30,8 @@ export async function GET(request: Request) {
     validateResizeParams(searchParams);
 
     const upstream = await fetchSafeExternal(url, {
+      allowedProtocols: ['https:'],
+      allowedHostCheck: isAllowedProxyHost,
       maxBytes: MAX_IMAGE_BYTES,
     });
 

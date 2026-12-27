@@ -44,6 +44,70 @@ const BLOCKED_SUFFIX_HOSTNAMES = [
   '.home.arpa',
 ];
 
+export const PROXY_ALLOWED_HOSTS: Record<string, boolean> = {
+  // Gravatar (default @gati/auth avatars)
+  'gravatar.com': true,
+  'www.gravatar.com': true,
+  'secure.gravatar.com': true,
+  '0.gravatar.com': true,
+  '1.gravatar.com': true,
+  '2.gravatar.com': true,
+  // Google OAuth profile photos (explicitly lh1..lh6 to avoid user-hosted *.googleusercontent.com)
+  'lh1.googleusercontent.com': true,
+  'lh2.googleusercontent.com': true,
+  'lh3.googleusercontent.com': true,
+  'lh4.googleusercontent.com': true,
+  'lh5.googleusercontent.com': true,
+  'lh6.googleusercontent.com': true,
+  // Own static image origins (i.ezegatica.com excluded to prevent self-proxy loops)
+  'gatica.sirv.com': true,
+  'cdn.ezegatica.com': true,
+  'ezegatica.com': true,
+};
+
+function isSelfOrPreviewHost(hostname: string): boolean {
+  return (
+    hostname === 'i.ezegatica.com' ||
+    hostname === 'vercel.app' ||
+    hostname.endsWith('.vercel.app')
+  );
+}
+
+export function isAllowedProxyHost(rawHostname: string): boolean {
+  const hostname = normalizeHostname(rawHostname);
+  if (!hostname || net.isIP(hostname) !== 0) {
+    return false;
+  }
+  if (isBlockedHostname(hostname) || isSelfOrPreviewHost(hostname)) {
+    return false;
+  }
+  if (PROXY_ALLOWED_HOSTS[hostname]) {
+    return true;
+  }
+
+  const extraRaw = process.env.PROXY_EXTRA_ALLOWED_HOSTS;
+  if (extraRaw) {
+    const entries = extraRaw.split(',');
+    for (let i = 0; i < entries.length; i++) {
+      const candidate = normalizeHostname(entries[i]);
+      if (
+        !candidate ||
+        candidate.indexOf('*') !== -1 ||
+        net.isIP(candidate) !== 0 ||
+        isBlockedHostname(candidate) ||
+        isSelfOrPreviewHost(candidate)
+      ) {
+        continue;
+      }
+      if (hostname === candidate) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 const REDIRECT_STATUS_CODES: Record<number, boolean> = {
   301: true,
   302: true,
@@ -404,6 +468,7 @@ interface ResolvedTarget {
 interface ValidateOptions {
   allowedProtocols?: string[];
   allowedHosts?: string[];
+  allowedHostCheck?: (hostname: string) => boolean;
 }
 
 export async function validateAndResolveUrl(
@@ -444,6 +509,14 @@ export async function validateAndResolveUrl(
     throw new ProxyError(400, 'Credentials in URL are not allowed');
   }
 
+  const isStandardPort =
+    parsed.port === '' ||
+    (parsed.protocol === 'https:' && parsed.port === '443') ||
+    (parsed.protocol === 'http:' && parsed.port === '80');
+  if (!isStandardPort) {
+    throw new ProxyError(403, 'URL port is not allowed');
+  }
+
   const hostname = normalizeHostname(parsed.hostname);
   if (isBlockedHostname(hostname)) {
     throw new ProxyError(403, 'URL host is not allowed');
@@ -454,6 +527,10 @@ export async function validateAndResolveUrl(
     if (allowed.indexOf(hostname) === -1) {
       throw new ProxyError(403, 'URL host is not allowed');
     }
+  }
+
+  if (options && options.allowedHostCheck && !options.allowedHostCheck(hostname)) {
+    throw new ProxyError(403, 'URL host is not in allowlist');
   }
 
   const ipFamily = net.isIP(hostname);
